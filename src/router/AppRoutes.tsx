@@ -1333,6 +1333,10 @@ const AppRoutes = () => {
             element={<UndoDisbursal />}
           />
           <Route
+            path="/clients/:clientId/loans-accounts/:loanId/actions/UndoLastDisbursal"
+            element={<UndoDisbursal last />}
+          />
+          <Route
             path="/clients/:clientId/loans-accounts/:loanId/actions/AddInterestPause"
             element={<AddInterestPause />}
           />
@@ -1651,6 +1655,10 @@ const AppRoutes = () => {
           <Route
             path="/groups/:groupId/loans-accounts/:loanId/actions/UndoDisbursal"
             element={<UndoDisbursal />}
+          />
+          <Route
+            path="/groups/:groupId/loans-accounts/:loanId/actions/UndoLastDisbursal"
+            element={<UndoDisbursal last />}
           />
           <Route
             path="/groups/:groupId/loans-accounts/:loanId/actions/AddInterestPause"
