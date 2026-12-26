@@ -33,6 +33,12 @@ export type TemplateOptionSource =
   | 'transactionProcessingStrategyOptions'
   | 'delinquencyBucketOptions'
   | 'daysInYearCustomStrategyOptions'
+  | 'preClosureInterestCalculationStrategyOptions'
+  | 'rescheduleStrategyTypeOptions'
+  | 'interestRecalculationCompoundingTypeOptions'
+  | 'interestRecalculationFrequencyTypeOptions'
+  | 'interestRecalculationNthDayTypeOptions'
+  | 'interestRecalculationDayOfWeekTypeOptions'
 
 export interface TemplateField {
   key: FormKey
@@ -101,6 +107,35 @@ const PROCESSING_TYPES = ['Horizontal', 'Vertical']
 const DAYS_IN_YEAR_TYPES = [1, 360, 364, 365]
 /** Days in month ids: actual and 30 days. */
 const DAYS_IN_MONTH_TYPES = [1, 30]
+/** The largest whole number Fineract stores in an INT column. */
+const FINERACT_INT_MAX = 2_147_483_647
+/**
+ * The largest whole number Fineract stores in a SMALLINT column: the number
+ * of repayments, how often they fall, the recalculation intervals and the
+ * days overdue before NPA. A larger one passes Fineract's checks but fails
+ * when the product is saved. Grace periods are below the number of
+ * repayments, so they stay within it too.
+ */
+const FINERACT_SMALLINT_MAX = 32_767
+/**
+ * The largest whole part of a guarantee percentage: its columns are
+ * DECIMAL(19, 5), so 14 digits fit before the point. The other two guarantee
+ * amounts are held below it by the sum rule.
+ */
+const FINERACT_GUARANTEE_MAX = 99_999_999_999_999
+/**
+ * The largest whole part of an amount in a DECIMAL(19, 6) column: the arrears
+ * tolerance and the outstanding balance cap.
+ */
+const FINERACT_AMOUNT_MAX = 9_999_999_999_999
+/** The fewest tranches a multi-disburse product takes, as in Angular. */
+const MIN_TRANCHE_COUNT = 2
+
+/** The days of the month a recalculation can fall on "on day", as in Classic. */
+const RECALCULATION_DAYS_OF_MONTH = Array.from(
+  { length: 28 },
+  (_, index) => index + 1
+)
 
 /** The steps a template can have, with every field a ported template shows. */
 export const TEMPLATE_STEPS: readonly TemplateStep[] = [
@@ -135,6 +170,7 @@ export const TEMPLATE_STEPS: readonly TemplateStep[] = [
         type: 'number',
         required: true,
         min: 1,
+        max: FINERACT_SMALLINT_MAX,
         decimals: 0,
       },
       {
@@ -155,6 +191,7 @@ export const TEMPLATE_STEPS: readonly TemplateStep[] = [
         type: 'number',
         required: true,
         min: 1,
+        max: FINERACT_SMALLINT_MAX,
         decimals: 0,
       },
       {
@@ -259,12 +296,158 @@ export const TEMPLATE_STEPS: readonly TemplateStep[] = [
         max: 100,
       },
       { key: 'canUseForTopup', type: 'checkbox' },
+      // Interest recalculation: each field below shows only while it is on,
+      // and then by the frequencies it depends on (interestRecalculation.ts)
+      { key: 'isInterestRecalculationEnabled', type: 'checkbox' },
+      {
+        key: 'preClosureInterestCalculationStrategy',
+        type: 'select',
+        required: true,
+        optionsFrom: 'preClosureInterestCalculationStrategyOptions',
+      },
+      {
+        key: 'rescheduleStrategyMethod',
+        type: 'select',
+        required: true,
+        optionsFrom: 'rescheduleStrategyTypeOptions',
+      },
+      {
+        key: 'interestRecalculationCompoundingMethod',
+        type: 'select',
+        required: true,
+        optionsFrom: 'interestRecalculationCompoundingTypeOptions',
+      },
+      {
+        key: 'recalculationCompoundingFrequencyType',
+        type: 'select',
+        required: true,
+        optionsFrom: 'interestRecalculationFrequencyTypeOptions',
+      },
+      {
+        key: 'recalculationCompoundingFrequencyInterval',
+        type: 'number',
+        required: true,
+        min: 1,
+        decimals: 0,
+        max: FINERACT_SMALLINT_MAX,
+      },
+      {
+        key: 'recalculationCompoundingFrequencyNthDayType',
+        type: 'select',
+        optionsFrom: 'interestRecalculationNthDayTypeOptions',
+      },
+      {
+        key: 'recalculationCompoundingFrequencyDayOfWeekType',
+        type: 'select',
+        optionsFrom: 'interestRecalculationDayOfWeekTypeOptions',
+      },
+      {
+        key: 'recalculationCompoundingFrequencyOnDayType',
+        type: 'select',
+        options: RECALCULATION_DAYS_OF_MONTH,
+      },
+      {
+        key: 'recalculationRestFrequencyType',
+        type: 'select',
+        required: true,
+        optionsFrom: 'interestRecalculationFrequencyTypeOptions',
+      },
+      {
+        key: 'recalculationRestFrequencyInterval',
+        type: 'number',
+        required: true,
+        min: 1,
+        decimals: 0,
+        max: FINERACT_SMALLINT_MAX,
+      },
+      {
+        key: 'recalculationRestFrequencyNthDayType',
+        type: 'select',
+        optionsFrom: 'interestRecalculationNthDayTypeOptions',
+      },
+      {
+        key: 'recalculationRestFrequencyDayOfWeekType',
+        type: 'select',
+        optionsFrom: 'interestRecalculationDayOfWeekTypeOptions',
+      },
+      {
+        key: 'recalculationRestFrequencyOnDayType',
+        type: 'select',
+        options: RECALCULATION_DAYS_OF_MONTH,
+      },
+      { key: 'isArrearsBasedOnOriginalSchedule', type: 'checkbox' },
+      // Progressive schedules only
+      { key: 'disallowInterestCalculationOnPastDue', type: 'checkbox' },
       // Offers "None" (''), sent as null
       {
         key: 'delinquencyBucketId',
         type: 'select',
         optionsFrom: 'delinquencyBucketOptions',
       },
+      { key: 'multiDisburseLoan', type: 'checkbox' },
+      // Shown only while multi-disburse is on. Fineract takes any count above
+      // 0; Angular sends 2 for less, as a multi-disburse loan needs two
+      {
+        key: 'maxTrancheCount',
+        type: 'number',
+        required: true,
+        min: MIN_TRANCHE_COUNT,
+        max: FINERACT_INT_MAX,
+        decimals: 0,
+      },
+      // Multi-disburse on a Progressive schedule only
+      { key: 'allowFullTermForTranche', type: 'checkbox' },
+      // Fineract takes zero or more, with up to 6 decimals (arrearstolerance_amount)
+      {
+        key: 'inArrearsTolerance',
+        type: 'number',
+        min: 0,
+        max: FINERACT_AMOUNT_MAX,
+        decimals: 6,
+      },
+      {
+        key: 'overdueDaysForNPA',
+        type: 'number',
+        required: true,
+        min: 0,
+        max: FINERACT_SMALLINT_MAX,
+        decimals: 0,
+      },
+      { key: 'holdGuaranteeFunds', type: 'checkbox' },
+      // Shown only while guarantee funds are held. Fineract refuses a mandatory
+      // guarantee below the two minimums together, which the selectors check
+      // (DECIMAL(19, 5) columns)
+      {
+        key: 'mandatoryGuarantee',
+        type: 'number',
+        required: true,
+        min: 0,
+        max: FINERACT_GUARANTEE_MAX,
+        decimals: 5,
+      },
+      {
+        key: 'minimumGuaranteeFromOwnFunds',
+        type: 'number',
+        min: 0,
+        decimals: 5,
+      },
+      {
+        key: 'minimumGuaranteeFromGuarantor',
+        type: 'number',
+        min: 0,
+        decimals: 5,
+      },
+      // This and the next show only while multi-disburse is on. Blank is no cap;
+      // Fineract refuses a disbursement that takes a loan above it
+      // (max_outstanding_loan_balance)
+      {
+        key: 'outstandingLoanBalance',
+        type: 'number',
+        min: 0,
+        max: FINERACT_AMOUNT_MAX,
+        decimals: 6,
+      },
+      { key: 'disallowExpectedDisbursements', type: 'checkbox' },
       { key: 'enableDownPayment', type: 'checkbox' },
       // Fineract takes 1 to 100 with up to 6 decimals while down payment is on
       // (LoanProductDataValidator.validateDownPaymentPercentage)

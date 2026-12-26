@@ -402,6 +402,10 @@ export const captureTarget = (): RequestTarget => ({
   tenant: getTenantId(),
 })
 
+/** Whether requests still go where they did when the target was captured. */
+export const isCurrentTarget = (target: RequestTarget): boolean =>
+  target.server === getServerUrl() && target.tenant === getTenantId()
+
 /**
  * URL and headers for a request to that target. When the server is chosen
  * at sign-in the URL is absolute, since Axios then ignores the base URL the

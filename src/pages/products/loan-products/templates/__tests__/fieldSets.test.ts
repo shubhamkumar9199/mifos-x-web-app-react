@@ -17,6 +17,8 @@ import {
   type WizardTemplate,
 } from '../wizard/wizardReducer'
 import templateDefaults from './fixtures/loanProductTemplateDefaults.json'
+// tenant2's interest recalculation options, as Angular loaded them
+import recalculationOptions from './fixtures/interestRecalculationOptions.json'
 // What the Angular wizard shows for each template once a real Fineract
 // template has loaded, then after each edit below: its visibleSteps, each
 // field step's visibleFields, and the schedule values the form holds
@@ -25,6 +27,7 @@ import angularFieldSets from './fixtures/visible-fields.json'
 /** The Fineract template Angular loaded, by the parts these values read. */
 const template = {
   ...templateDefaults,
+  ...recalculationOptions,
   currencyOptions: [{ code: 'USD' }],
   transactionProcessingStrategyOptions: [
     'creocore-strategy',
@@ -40,6 +43,8 @@ const template = {
   isEqualAmortization: false,
 } as unknown as WizardTemplate
 
+const RECALCULATION_ON = { isInterestRecalculationEnabled: true }
+
 /** Angular's edits, made one after another as a user makes them. */
 const EDITS: Record<string, Partial<FormState>[]> = {
   default: [],
@@ -52,16 +57,62 @@ const EDITS: Record<string, Partial<FormState>[]> = {
   downPaymentOff: [{ enableDownPayment: false }],
   actualDays: [{ daysInYearType: 1 }],
   dailyInterest: [{ interestCalculationPeriodType: 0 }],
+  recalculationOn: [RECALCULATION_ON],
+  restWeekly: [RECALCULATION_ON, { recalculationRestFrequencyType: 3 }],
+  restMonthly: [RECALCULATION_ON, { recalculationRestFrequencyType: 4 }],
+  restMonthlyOnDay: [
+    RECALCULATION_ON,
+    { recalculationRestFrequencyType: 4 },
+    { recalculationRestFrequencyNthDayType: -2 },
+  ],
+  compoundingInterestMonthly: [
+    RECALCULATION_ON,
+    { interestRecalculationCompoundingMethod: 1 },
+    { recalculationCompoundingFrequencyType: 4 },
+  ],
+  recalculationThenCumulative: [
+    RECALCULATION_ON,
+    { loanScheduleType: 'Cumulative' },
+  ],
+  recalculationOnThenOff: [
+    RECALCULATION_ON,
+    { isInterestRecalculationEnabled: false },
+  ],
+  multiDisburseOff: [{ multiDisburseLoan: false }],
+  tranchesAndGrace: [{ maxTrancheCount: 3 }, { graceOnPrincipalPayment: 12 }],
+  bulletEdited: [
+    { numberOfRepayments: 2 },
+    { repaymentEvery: 6 },
+    { overdueDaysForNPA: 360 },
+  ],
+  guaranteeOn: [
+    { holdGuaranteeFunds: true },
+    { mandatoryGuarantee: 100 },
+    { minimumGuaranteeFromOwnFunds: 20 },
+    { minimumGuaranteeFromGuarantor: 30 },
+  ],
+  toleranceEdited: [{ inArrearsTolerance: 25 }],
+  tranchesEdited: [
+    { outstandingLoanBalance: 5_000_000 },
+    { allowFullTermForTranche: true },
+    { disallowExpectedDisbursements: false },
+  ],
+  fullTermThenOffAndOn: [
+    { allowFullTermForTranche: true },
+    { multiDisburseLoan: false },
+    { multiDisburseLoan: true },
+  ],
+  fullTermThenCumulative: [
+    { allowFullTermForTranche: true },
+    { loanScheduleType: 'Cumulative' },
+  ],
 }
 
 /**
- * Fields Angular shows that the port leaves to a later PR: floating rates
- * (Auto) and interest recalculation (MXWAR-433).
+ * A field Angular shows that the port leaves to a later PR: the floating rates
+ * link, which Auto, Loan vs Securities, Home and Mortgage show.
  */
-const NOT_YET_PORTED = [
-  'isLinkedToFloatingInterestRates',
-  'isInterestRecalculationEnabled',
-]
+const NOT_YET_PORTED = ['isLinkedToFloatingInterestRates']
 
 const SCHEDULE_VALUES = Object.keys(
   angularFieldSets.personal.default.values
@@ -92,8 +143,10 @@ const shownAfter = (profile: TemplateProfile, edits: Partial<FormState>[]) => {
   }
 }
 
+type AngularScenario = keyof (typeof angularFieldSets)['personal']
+
 const withoutUnported = (
-  angular: (typeof angularFieldSets)['personal']['default']
+  angular: (typeof angularFieldSets)[TemplateProfile][AngularScenario]
 ) => ({
   ...angular,
   fields: Object.fromEntries(
@@ -105,21 +158,26 @@ const withoutUnported = (
 })
 
 describe('what each template shows', () => {
-  describe.each(['personal', 'twoWheeler', 'auto', 'consumerDurable'] as const)(
-    'the %s template',
-    profile => {
-      it.each(Object.keys(EDITS))('matches Angular for %s', scenario => {
-        const angular =
-          angularFieldSets[profile][
-            scenario as keyof (typeof angularFieldSets)['personal']
-          ]
+  describe.each([
+    'personal',
+    'twoWheeler',
+    'auto',
+    'consumerDurable',
+    'education',
+    'agriculture',
+    'gold',
+    'loanAgainstSecurities',
+    'home',
+    'mortgage',
+  ] as const)('the %s template', profile => {
+    it.each(Object.keys(EDITS))('matches Angular for %s', scenario => {
+      const angular = angularFieldSets[profile][scenario as AngularScenario]
 
-        expect(shownAfter(profile, EDITS[scenario])).toEqual(
-          withoutUnported(angular)
-        )
-      })
-    }
-  )
+      expect(shownAfter(profile, EDITS[scenario])).toEqual(
+        withoutUnported(angular)
+      )
+    })
+  })
 })
 
 describe('TEMPLATE_STEPS', () => {
