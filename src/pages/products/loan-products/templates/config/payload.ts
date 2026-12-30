@@ -18,8 +18,11 @@ import {
 import {
   forcesProgressiveStack,
   hiddenDefaultsFor,
+  sendsMultiDisburseFields,
+  sendsOutstandingLoanBalance,
   type TemplateProfile,
 } from './profiles'
+import { recalculationFieldShows } from './interestRecalculation'
 import { isProgressive } from './scheduleType'
 import { withRepaymentDays } from './semiMonthly'
 
@@ -53,14 +56,12 @@ const TEMPLATE_DEFAULT_FIELDS = [
   'chargeOffBehaviour',
 ] as const
 
-/** Fields a template without tranches or a balance cap never sends. */
-const SINGLE_DISBURSEMENT_DROPS = [
+/** Sent only by a template that disburses in tranches. */
+const MULTI_DISBURSE_FIELDS = [
   'multiDisburseLoan',
   'maxTrancheCount',
   'allowFullTermForTranche',
   'disallowExpectedDisbursements',
-  'outstandingLoanBalance',
-  'allowVariableInstallments',
 ] as const
 
 /**
@@ -227,7 +228,27 @@ export const buildPayload = (
   }
   delete payload.loanChargeOffBehaviour
 
-  for (const field of SINGLE_DISBURSEMENT_DROPS) delete payload[field]
+  if (!sendsMultiDisburseFields(profile)) {
+    for (const field of MULTI_DISBURSE_FIELDS) delete payload[field]
+  } else if (!payload.multiDisburseLoan) {
+    // Fineract refuses both flags for a loan paid out at once
+    delete payload.maxTrancheCount
+    payload.disallowExpectedDisbursements = false
+    payload.allowFullTermForTranche = false
+  } else if (!isProgressive(payload.loanScheduleType)) {
+    // Fineract takes it for a Progressive schedule only
+    payload.allowFullTermForTranche = false
+  }
+  // A blank cap is no cap, so it is left out
+  if (
+    !sendsOutstandingLoanBalance(profile) ||
+    !payload.multiDisburseLoan ||
+    isBlank(payload.outstandingLoanBalance)
+  ) {
+    delete payload.outstandingLoanBalance
+  }
+  // No template offers variable installments
+  delete payload.allowVariableInstallments
   // UI only: the due and overdue day values are sent instead
   delete payload.useGlobalConfigForRepaymentEvent
 
@@ -253,12 +274,23 @@ export const buildPayload = (
     }
   }
 
-  // Fineract refuses these while their switch is off
-  if (!payload.holdGuaranteeFunds) {
-    for (const field of GUARANTEE_FUNDS_FIELDS) delete payload[field]
+  // Fineract refuses these while their switch is off; while it is on, a blank
+  // one is no number, so only the ones with a value are sent
+  for (const field of GUARANTEE_FUNDS_FIELDS) {
+    if (!payload.holdGuaranteeFunds || isBlank(payload[field])) {
+      delete payload[field]
+    }
   }
-  if (!payload.isInterestRecalculationEnabled) {
-    for (const field of INTEREST_RECALCULATION_FIELDS) delete payload[field]
+  // With recalculation on, only the fields that show and hold a value: Angular
+  // drops the blank ones, and this port the hidden ones too, so a value left
+  // behind by another frequency isn't sent
+  for (const field of INTEREST_RECALCULATION_FIELDS) {
+    if (
+      isBlank(payload[field]) ||
+      !recalculationFieldShows(field, payload as FormState)
+    ) {
+      delete payload[field]
+    }
   }
 
   for (const [field, codes] of Object.entries(ENUM_CODES)) {

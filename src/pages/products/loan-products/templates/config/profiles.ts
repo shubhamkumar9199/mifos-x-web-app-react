@@ -7,6 +7,7 @@
  */
 import { ADVANCED_PAYMENT_ALLOCATION_STRATEGY } from '../../loanScheduleRules'
 import {
+  GUARANTEE_FUNDS_FIELDS,
   INITIAL_FORM_STATE,
   type FormKey,
   type FormState,
@@ -23,26 +24,52 @@ export type TemplateProfile =
   | 'twoWheeler'
   | 'auto'
   | 'consumerDurable'
+  | 'education'
+  | 'agriculture'
+  | 'gold'
+  | 'loanAgainstSecurities'
+  | 'home'
+  | 'mortgage'
 
-/**
- * The wizard's path segment for each template, as on the landing cards. Auto
- * and Consumer Durable open by path while their cards stay Upcoming: their
- * interest recalculation settings come with MXWAR-433.
- */
+/** The wizard's path segment for each template, as on the landing cards. */
 const PROFILE_ROUTES: Readonly<Record<string, TemplateProfile>> = {
   'personal-loan': 'personal',
   'two-wheeler-loan': 'twoWheeler',
   'auto-loan': 'auto',
   'consumer-durable-loan': 'consumerDurable',
+  'education-loan': 'education',
+  'agriculture-loan': 'agriculture',
+  'gold-loan': 'gold',
+  'loan-against-securities': 'loanAgainstSecurities',
+  'home-loan': 'home',
+  'mortgage-loan': 'mortgage',
 }
 
 /**
  * Whether the template pins the Progressive schedule and the advanced payment
- * allocation strategy, ported from Angular's `forcesProgressiveStack`. The
- * other templates let the user choose the schedule type.
+ * allocation strategy, ported from Angular's `forcesProgressiveStack`. Auto
+ * and Consumer Durable let the user choose the schedule type; Education and
+ * Agriculture pin the Cumulative one in their hidden defaults.
  */
 export const forcesProgressiveStack = (profile: TemplateProfile) =>
   profile === 'personal' || profile === 'twoWheeler'
+
+/**
+ * Whether the request carries the multi-disburse fields, ported from
+ * Angular's `sendsMultiDisburseFields`. Education disburses in tranches paid to
+ * the institution each semester, Home and Mortgage as a property is built or
+ * paid for; the other templates leave the fields out.
+ */
+export const sendsMultiDisburseFields = (profile: TemplateProfile) =>
+  profile === 'education' || sendsOutstandingLoanBalance(profile)
+
+/**
+ * Whether the request carries the balance cap, ported from Angular's
+ * `sendsOutstandingLoanBalance`: only Home and Mortgage show it. The others
+ * hold the form's 100000, which none of them wants as a cap.
+ */
+export const sendsOutstandingLoanBalance = (profile: TemplateProfile) =>
+  profile === 'home' || profile === 'mortgage'
 
 /** The template a path segment opens, or `null` for one no wizard has. */
 export const profileForRoute = (route: string | undefined) =>
@@ -125,24 +152,27 @@ const PERSONAL_HIDDEN_DEFAULTS: HiddenDefaults = {
 
 /**
  * Another template's hidden defaults, made as Angular's `hiddenDefaultsFor`
- * makes them: Personal's, with its own description, less the fields the
- * template shows.
+ * makes them: Personal's, with its own description and pinned values, less
+ * the fields the template shows.
  */
 const hiddenDefaultsShowing = (
   description: string,
-  shown: readonly FormKey[]
+  shown: readonly FormKey[],
+  pinned: Partial<Record<FormKey, FormValue>> = {}
 ): HiddenDefaults =>
   Object.fromEntries(
-    Object.entries({ ...PERSONAL_HIDDEN_DEFAULTS, description }).filter(
-      ([key]) => !shown.includes(key as FormKey)
-    )
+    Object.entries({
+      ...PERSONAL_HIDDEN_DEFAULTS,
+      description,
+      ...pinned,
+    }).filter(([key]) => !shown.includes(key as FormKey))
   )
 
 /**
  * The fields Auto and Consumer Durable show of Personal's hidden ones, ported
  * from Angular's `AUTO_VISIBLE_KEYS` and `CONSUMER_DURABLE_VISIBLE_KEYS`.
- * Their values come from the form: the fields this port has no control for
- * yet (floating rates, interest recalculation) keep the form's `false`.
+ * Their values come from the form: floating rates, which this port has no
+ * control for yet, keep the form's `false`.
  */
 const SCHEDULE_CHOICE_FIELDS: readonly FormKey[] = [
   'allowPartialPeriodInterestCalculation',
@@ -157,6 +187,32 @@ const SCHEDULE_CHOICE_FIELDS: readonly FormKey[] = [
   'enableDownPayment',
   'disbursedAmountPercentageForDownPayment',
   'enableAutoRepaymentForDownPayment',
+  'delinquencyBucketId',
+]
+
+/**
+ * The fields Home and Mortgage show of Personal's hidden ones, ported from
+ * Angular's `HOME_VISIBLE_KEYS`: the schedule choice, interest recalculation,
+ * the guarantee funds and the multi-disburse block. The two templates differ
+ * only in their description, as collateral is recorded on the loan account.
+ */
+const PROPERTY_LOAN_FIELDS: readonly FormKey[] = [
+  'isLinkedToFloatingInterestRates',
+  'allowPartialPeriodInterestCalculation',
+  'isEqualAmortization',
+  'loanScheduleType',
+  'loanScheduleProcessingType',
+  'daysInYearType',
+  'daysInYearCustomStrategy',
+  'daysInMonthType',
+  'principalThresholdForLastInstallment',
+  'holdGuaranteeFunds',
+  'isInterestRecalculationEnabled',
+  'multiDisburseLoan',
+  'maxTrancheCount',
+  'outstandingLoanBalance',
+  'disallowExpectedDisbursements',
+  'allowFullTermForTranche',
   'delinquencyBucketId',
 ]
 
@@ -175,6 +231,102 @@ const HIDDEN_DEFAULTS: Record<TemplateProfile, HiddenDefaults> = {
     'canUseForTopup',
     ...SCHEDULE_CHOICE_FIELDS,
   ]),
+  // The Cumulative schedule: Fineract's Progressive one ignores grace, and the
+  // principal moratorium is what an education loan is about. Daily interest
+  // lets Fineract take the semester tranches.
+  education: hiddenDefaultsShowing(
+    'Education Loan Product',
+    ['maxTrancheCount', 'delinquencyBucketId'],
+    {
+      enableDownPayment: false,
+      // Follow-on funding for higher studies
+      canUseForTopup: true,
+      // The first installment a month after the first tranche
+      minimumDaysBetweenDisbursalAndFirstRepayment: 30,
+      loanScheduleType: 'Cumulative',
+      transactionProcessingStrategyCode: 'mifos-standard-strategy',
+      interestCalculationPeriodType: 0,
+      // Declining balance with equal installments after the moratorium
+      interestType: 0,
+      amortizationType: 1,
+      // Interest runs from day one; the two grace fields are the moratorium
+      interestFreePeriod: 0,
+    }
+  ),
+  // One bullet repayment at harvest, on the Cumulative schedule with flat
+  // interest, clearing principal first
+  agriculture: hiddenDefaultsShowing(
+    'Agriculture Loan Product',
+    ['overdueDaysForNPA', 'delinquencyBucketId'],
+    {
+      enableDownPayment: false,
+      loanScheduleType: 'Cumulative',
+      transactionProcessingStrategyCode:
+        'principal-interest-penalties-fees-order-strategy',
+      interestType: 1,
+      amortizationType: 1,
+      interestCalculationPeriodType: 1,
+      // A single installment leaves nothing to defer: Fineract wants grace
+      // below the number of repayments
+      graceOnPrincipalPayment: 0,
+      graceOnInterestPayment: 0,
+      interestFreePeriod: 0,
+      // Harvest proceeds take weeks to arrive
+      graceOnArrearsAgeing: 30,
+      inArrearsTolerance: 100,
+      canDefineInstallmentAmount: false,
+    }
+  ),
+  // Gold keeps the schedule choice, the guarantee funds and the arrears
+  // tolerance, ported from Angular's `GOLD_VISIBLE_KEYS`. A pledge is paid out
+  // once and quoted at a fixed rate: no tranches, no recalculation, no
+  // floating rates.
+  gold: hiddenDefaultsShowing(
+    'Gold Loan Product',
+    [
+      'allowPartialPeriodInterestCalculation',
+      'isEqualAmortization',
+      'loanScheduleType',
+      'loanScheduleProcessingType',
+      'inArrearsTolerance',
+      'daysInYearType',
+      'daysInYearCustomStrategy',
+      'daysInMonthType',
+      'principalThresholdForLastInstallment',
+      'holdGuaranteeFunds',
+      'delinquencyBucketId',
+    ],
+    {
+      multiDisburseLoan: false,
+      isInterestRecalculationEnabled: false,
+      isLinkedToFloatingInterestRates: false,
+    }
+  ),
+  // Loan vs Securities, from Angular's `LOAN_AGAINST_SECURITIES_VISIBLE_KEYS`:
+  // Gold's schedule choice and guarantee funds, with interest recalculation
+  // and no arrears tolerance
+  loanAgainstSecurities: hiddenDefaultsShowing(
+    'Loan vs Securities / FD Product',
+    [
+      'isLinkedToFloatingInterestRates',
+      'allowPartialPeriodInterestCalculation',
+      'isEqualAmortization',
+      'loanScheduleType',
+      'loanScheduleProcessingType',
+      'daysInYearType',
+      'daysInYearCustomStrategy',
+      'daysInMonthType',
+      'principalThresholdForLastInstallment',
+      'holdGuaranteeFunds',
+      'isInterestRecalculationEnabled',
+      'delinquencyBucketId',
+    ]
+  ),
+  home: hiddenDefaultsShowing('Home Loan Product', PROPERTY_LOAN_FIELDS),
+  mortgage: hiddenDefaultsShowing(
+    'Mortgage Loan Product',
+    PROPERTY_LOAN_FIELDS
+  ),
 }
 
 /** A copy of the template's hidden defaults, safe to change. */
@@ -196,11 +348,30 @@ const DOWN_PAYMENT_FIELDS: readonly FormKey[] = [
   'enableAutoRepaymentForDownPayment',
 ]
 
+/** Home and Mortgage's extra fields: the guarantee and the tranche settings. */
+const PROPERTY_LOAN_EXTRA_FIELDS: readonly FormKey[] = [
+  'isLinkedToFloatingInterestRates',
+  'holdGuaranteeFunds',
+  ...GUARANTEE_FUNDS_FIELDS,
+  'outstandingLoanBalance',
+  'disallowExpectedDisbursements',
+]
+
 const EXTRA_VISIBLE_FIELDS: Record<TemplateProfile, readonly FormKey[]> = {
   personal: [],
   twoWheeler: ['disbursedAmountPercentageForDownPayment'],
   auto: ['isLinkedToFloatingInterestRates', ...DOWN_PAYMENT_FIELDS],
   consumerDurable: DOWN_PAYMENT_FIELDS,
+  education: [],
+  agriculture: [],
+  gold: ['holdGuaranteeFunds', ...GUARANTEE_FUNDS_FIELDS],
+  loanAgainstSecurities: [
+    'isLinkedToFloatingInterestRates',
+    'holdGuaranteeFunds',
+    ...GUARANTEE_FUNDS_FIELDS,
+  ],
+  home: PROPERTY_LOAN_EXTRA_FIELDS,
+  mortgage: PROPERTY_LOAN_EXTRA_FIELDS,
 }
 
 export const extraVisibleFieldsFor = (profile: TemplateProfile) =>
@@ -222,6 +393,29 @@ const SCHEDULE_CHOICE_START: Partial<FormState> = {
 }
 
 /**
+ * Where Gold and Loan vs Securities start: Progressive with the advanced
+ * strategy and 360/30 days. Neither seeds a ticket size, rate or tenure.
+ */
+const SECURED_START: Partial<FormState> = {
+  loanScheduleType: 'Progressive',
+  transactionProcessingStrategyCode: ADVANCED_PAYMENT_ALLOCATION_STRATEGY,
+  loanScheduleProcessingType: 'Horizontal',
+  daysInYearType: 360,
+  daysInMonthType: 30,
+}
+
+/**
+ * Where Home and Mortgage start: as the other secured templates, paid out in
+ * up to 4 tranches with a balance cap.
+ */
+const PROPERTY_LOAN_START: Partial<FormState> = {
+  ...SECURED_START,
+  multiDisburseLoan: true,
+  maxTrancheCount: 4,
+  outstandingLoanBalance: 100000,
+}
+
+/**
  * The values a template starts from, ported from Angular's
  * `PROFILE_INITIAL_OVERRIDES`. They win over the Fineract template's values.
  */
@@ -240,18 +434,50 @@ const INITIAL_OVERRIDES: Record<TemplateProfile, Partial<FormState>> = {
   },
   auto: SCHEDULE_CHOICE_START,
   consumerDurable: SCHEDULE_CHOICE_START,
+  education: {
+    // A domestic education loan repaid over 10 years after the moratorium
+    principal: 500000,
+    numberOfRepayments: 120,
+    interestRatePerPeriod: 10.5,
+    interestRateFrequencyType: 3,
+    // About a 2-year course and a buffer, in monthly periods
+    graceOnPrincipalPayment: 24,
+    // One tranche a semester for a 4-year course
+    maxTrancheCount: 8,
+    loanScheduleType: 'Cumulative',
+    transactionProcessingStrategyCode: 'mifos-standard-strategy',
+  },
+  agriculture: {
+    principal: 100000,
+    // The bullet: one repayment at the end of a 12-month crop cycle
+    numberOfRepayments: 1,
+    repaymentEvery: 12,
+    interestRatePerPeriod: 7,
+    interestRateFrequencyType: 3,
+    // About one crop season
+    overdueDaysForNPA: 180,
+    loanScheduleType: 'Cumulative',
+    transactionProcessingStrategyCode:
+      'principal-interest-penalties-fees-order-strategy',
+  },
+  // The form's multi-disburse value is Gold's pinned false, as in Angular
+  gold: { ...SECURED_START, multiDisburseLoan: false },
+  loanAgainstSecurities: SECURED_START,
+  home: PROPERTY_LOAN_START,
+  mortgage: PROPERTY_LOAN_START,
 }
 
 export const initialOverridesFor = (profile: TemplateProfile) =>
   INITIAL_OVERRIDES[profile]
 
 /**
- * The form a template opens with. Every template starts on the Progressive
+ * The form a template opens with. The form starts on the Progressive
  * schedule, which only the advanced payment allocation strategy works with,
- * so the strategy starts there as in the Angular wizard.
+ * so the strategy starts there as in the Angular wizard, unless the template
+ * starts from a strategy of its own.
  */
 export const initialStateFor = (profile: TemplateProfile): FormState => ({
   ...INITIAL_FORM_STATE,
-  ...INITIAL_OVERRIDES[profile],
   transactionProcessingStrategyCode: ADVANCED_PAYMENT_ALLOCATION_STRATEGY,
+  ...INITIAL_OVERRIDES[profile],
 })
